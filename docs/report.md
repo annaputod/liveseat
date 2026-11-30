@@ -1,10 +1,10 @@
 # LiveSeat: a Real-Time Concert Ticketing System over TCP and UDP
 
-**Course :** Computer Networks, Fall 2026, Sejong University
+**Course:** Computer Networks
 **Assignment:** No. 4, "Build Something"
-**Name :** Anna PUTOD
-**Student ID :** 26040188
-**GitHub link:** https://github.com/annaputod/liveseat.git
+**Name:** Anna PUTOD
+**Student ID:** 26040188
+**GitHub link:** https://github.com/annaputod/liveseat
 
 ---
 
@@ -12,7 +12,7 @@
 
 ### What LiveSeat does
 
-So LiveSeat is a small concert ticketing system. A central server owns the seat map of a concert hall (10 rows × 10 seats). Several clients connect at the same time, see the seat map update live, and try to reserve and buy seats. The server guarantees that **one seat can never be sold to two people**.
+LiveSeat is a small concert ticketing system. A central server owns the seat map of a concert hall (10 rows × 10 seats). Several clients connect at the same time, see the seat map update live, and try to reserve and buy seats. The server guarantees that **one seat can never be sold to two people**.
 
 A client can do the following:
 
@@ -38,7 +38,7 @@ I wanted to see whether these problems can be explained, and partly solved, by c
 |---|---|
 | Tickets vanish, unclear winner | The server decides, one request at a time. The first valid `HOLD` wins, everyone else gets `SEAT_TAKEN` (TCP). Test: 30 clients on one seat, exactly 1 winner. |
 | Slow refresh | The server *pushes* every change to every client in a small UDP datagram, so clients never have to poll. |
-| Ghost tickets | Every datagram has a sequence number. If a client misses one, it detects the gap and downloads the full map over TCP. A stale view is repaired automatically. |
+| Ghost tickets | Every datagram has a sequence number. If a client misses one, it detects the gap and downloads the full map over TCP. A UDP heartbeat catches the case where the *last* update is lost. A stale view is repaired automatically. |
 
 The assignment requires TCP and/or UDP in the backend and a real demonstration of how they work. LiveSeat uses both, each where it fits best.
 
@@ -57,10 +57,11 @@ The assignment requires TCP and/or UDP in the backend and a real demonstration o
         │  UDP           │   owner, expiry time                 │
         │  updates       │  Global counter: seq                 │
    ┌────┴─────┐  TCP     │  Expiry loop (every 1 s)             │
-   │ Client B │◄────────►│                                      │
-   └────▲─────┘          │  UDP socket: sends one datagram      │
-        │                │  per change to every registered      │
-        └────────────────┤  client  {seq, seat, state}          │
+   │ Client B │◄────────►│  Heartbeat loop (every 2 s)          │
+   └────▲─────┘          │                                      │
+        │                │  UDP socket: sends one datagram      │
+        └────────────────┤  per change to every registered      │
+                         │  client  {seq, seat, state}          │
                          └──────────────────────────────────────┘
 ```
 
@@ -69,7 +70,7 @@ The assignment requires TCP and/or UDP in the backend and a real demonstration o
 | Channel | Direction | Carries |
 |---|---|---|
 | TCP connection to port 5000 | client ↔ server | commands and replies (`LOGIN`, `HOLD`, `BUY`, `RELEASE`, `SYNC`, `STATS`) |
-| UDP socket on a port chosen by the OS | server → client | seat-change notifications |
+| UDP socket on a port chosen by the OS | server → client | seat-change notifications and heartbeats |
 
 (The client actually opens two TCP connections: one for commands and one reserved for `SYNC`, so that the UDP thread and the command loop never read from the same socket. See section 5.3.)
 
@@ -80,6 +81,7 @@ Client → Server (TCP)   {"cmd":"HOLD","seat":"A5"}
 Server → Client (TCP)   {"status":"OK","expires_in":120}
 Server → Client (TCP)   {"status":"ERR","reason":"SEAT_TAKEN"}
 Server → Clients (UDP)  {"seq":1042,"seat":"A5","state":"HELD"}
+Server → Clients (UDP)  {"type":"HB","seq":1042}      (heartbeat, every 2 s)
 ```
 
 **Typical sequence**
@@ -98,8 +100,9 @@ Anna                      Server                      Irene
 
 * A `HOLD` expires automatically (45 s by default, 120 s in my demos to make it easier). An expiry loop runs every second and releases the seat, which also produces a UDP notification.
 * When a client disconnects, the server releases every seat it was holding.
-* Loss can be *simulated* with `--loss 0.4`: the server then randomly drops 40 % of its UDP datagrams before sending them, which makes the recovery mechanism easy to demonstrate.
+* Loss can be *simulated* with `--loss 0.4`: the server then randomly drops 40 % of its UDP datagrams before sending them, which makes the recovery mechanism easy to demonstrate. With `--seed N` the simulated loss is reproducible (used by the tests).
 * Datagrams are sent to each registered client individually (unicast). The client announces its UDP port in `LOGIN`.
+* Every 2 seconds a heartbeat datagram carries the current `seq` (section 4.4).
 
 ---
 
@@ -109,20 +112,23 @@ Anna                      Server                      Irene
 
 | Function | Protocol | Why | Course reference |
 |---|---|---|---|
-| Connection and `LOGIN` | **TCP** | TCP is connection-oriented: a handshake initializes the state of sender and receiver *before* any data is exchanged. The server needs to know who is who. | Week 9, "TCP overview"; Week 10, TCP socket flow (`bind`, `listen`, `accept`, `connect`) |
-| `HOLD`, `BUY`, `RELEASE` | **TCP** | These commands change money-related state. A lost or reordered command would corrupt the seat map (a `BUY` arriving before its `HOLD` makes no sense). TCP gives a reliable, in-order byte stream with ACKs and retransmission. | Week 9, "TCP overview", "sequence numbers, ACKs", "retransmission scenarios"; Week 6-2, "Two principal Internet transport protocols" |
-| `SYNC` (full seat map) | **TCP** | The reply is 1148 bytes in the capture (100 seats) and must arrive complete and correct. TCP is a byte stream with *no message boundaries*, so I end each message with a newline. | Week 9, "TCP overview" (reliable, in-order byte stream, no message boundaries) |
-| Live seat updates | **UDP** | Small, frequent, one-way messages. UDP has no handshake, no connection state, and a small 8-byte header (TCP: 20 bytes). If one datagram is lost, the next one carries newer information, so retransmitting an old update would even be useless. | Week 7, "UDP: User Datagram Protocol" (no connection establishment, small header, "best effort"); Week 11, TCP segment 20 B vs UDP segment 8 B |
-| Loss detection (`seq`) and repair | **UDP + TCP** | UDP provides no sequence numbers and no ACKs, so I add reliability *in the application*: a sequence number in each datagram, and a TCP `SYNC` when a gap is seen. | Week 7, "if reliable transfer needed over UDP (e.g., HTTP/3): add needed reliability at application layer"; Week 9, "TCP fast retransmit" |
-| `STATS` | **TCP** | Request/response query, must be reliable. | Week 9 |
+| Connection and `LOGIN` | **TCP** | TCP is connection-oriented: a handshake initializes the state of sender and receiver *before* any data is exchanged. The server needs to know who is who. | Week 9 / 9.2, "TCP: overview" (handshaking initializes sender, receiver state); Week 10, TCP socket flow (`bind`, `listen`, `accept`, `connect`) |
+| `HOLD`, `BUY`, `RELEASE` | **TCP** | These commands change money-related state. A lost or reordered command would corrupt the seat map (a `BUY` arriving before its `HOLD` makes no sense). TCP gives a reliable, in-order byte stream with ACKs and retransmission. | Week 9 / 9.2, "TCP: overview", "TCP sequence numbers, ACKs"; Week 10, "TCP: retransmission scenarios"; Week 6.2, "Two principal Internet transport protocols" |
+| `SYNC` (full seat map) | **TCP** | The reply is 1148 bytes in the capture (100 seats) and must arrive complete and correct. TCP is a byte stream with *no message boundaries*, so I end each message with a newline. | Week 9 / 9.2, "TCP: overview" (reliable, in-order byte stream, no "message boundaries") |
+| Live seat updates | **UDP** | Small, frequent, one-way messages. UDP has no handshake, no connection state, and a small 8-byte header (TCP: 20 bytes). If one datagram is lost, the next one carries newer information, so retransmitting an old update would even be useless. | Week 7, "UDP: User Datagram Protocol" (no connection establishment, no connection state, small header size, "best effort"); Week 12, TCP header (20 bytes) |
+| Loss detection (`seq`) and repair | **UDP + TCP** | UDP provides no sequence numbers and no ACKs, so I add reliability *in the application*: a sequence number in each datagram, and a TCP `SYNC` when a gap is seen. | Week 7, Summary: UDP ("build additional functionality on top of UDP in application layer, e.g. HTTP/3"); Week 10, "TCP fast retransmit" |
+| Heartbeat | **UDP** | A tiny periodic datagram carrying the current `seq`, so that a lost *last* update is also noticed. | Week 10, "TCP fast retransmit" (analogy, section 4.4) |
+| `STATS` | **TCP** | Request/response query, must be reliable. | Week 9 / 9.2, "TCP: overview" |
 
 ### 3.2 The two ideas I took from the course
 
-**1. UDP + application-level reliability.** Week 7 says that UDP is a "no frills" protocol and that if reliability is needed over UDP, it must be added at the application layer (HTTP/3 is the example). LiveSeat does exactly that, in a very small way: the `seq` field.
+**1. UDP + application-level reliability.** Week 7 says that UDP is a "no frills" protocol and that additional functionality can be built on top of UDP in the application layer (HTTP/3 is the example). LiveSeat does exactly that, in a very small way: the `seq` field.
 
-**2. Detecting loss from a gap, not from a timeout.** In Week 9, TCP *fast retransmit* infers that a segment is lost when three duplicate ACKs arrive, without waiting for the timeout. LiveSeat uses the same intuition. When a client receives `seq=5` after `seq=3`, it knows that `seq=4` is missing and reacts immediately.
+**2. Detecting loss from a gap, not from a timeout.** In Week 10, TCP *fast retransmit* infers that a segment is lost when three duplicate ACKs arrive, without waiting for the timeout. LiveSeat uses the same intuition. When a client receives `seq=5` after `seq=3`, it knows that `seq=4` is missing and reacts immediately.
 
 Differences to be aware of: TCP sequence numbers count **bytes** and the receiver acknowledges; my `seq` counts **events** and there are no acknowledgements. Also, instead of retransmitting the missing datagram, the client downloads the *entire current state* over TCP. That is simpler and more robust, because the old update may already be obsolete.
+
+The analogy has a limit, and the limit is the reason for the heartbeat. Duplicate ACKs come from segments sent *after* the lost one. If the lost segment is the last one, nothing follows, and TCP falls back on its retransmission timer. LiveSeat has the same weakness: a lost *last* update is never revealed by a gap. The heartbeat (section 4.4) plays the role of the timer.
 
 ### 3.3 Why not use only one protocol?
 
@@ -135,20 +141,20 @@ Using both lets each protocol do the job it is designed for.
 
 | Concept | Where it appears in LiveSeat | Course reference |
 |---|---|---|
-| Client-server paradigm | One always-on server, several clients that do not talk to each other | Week 4, "Client-server paradigm" |
-| Sockets, IP address + port | `SOCK_STREAM` for TCP, `SOCK_DGRAM` for UDP; each UDP client is identified by its (IP, port) | Week 4/5, "Sockets", "Addressing processes"; Week 10, "Socket types" |
+| Client-server paradigm | One always-on server, several clients that do not talk to each other | Week 4, "Server-Client Model" |
+| Sockets, IP address + port | `SOCK_STREAM` for TCP, `SOCK_DGRAM` for UDP; each UDP client is identified by its (IP, port) | Week 4/5, "Socket API"; Week 10, socket types |
 | Ports | Server on port 5000; clients get ephemeral ports from the OS (for example 57748 and 57749 in my capture) | Week 9, "Source & Destination Port" |
-| An application-layer protocol defines message types, syntax, semantics and rules | My JSON command set and its error codes (`SEAT_TAKEN`, `NOT_HELD_BY_YOU`, ...) | Week 4/5, "An application-layer protocol defines" |
-| Stateful protocols are harder: if one side crashes, the views of the state may become inconsistent and must be reconciled | The server is *stateful* (holds, owners, expiry). Disconnect-release and `SYNC` are my reconciliation mechanisms. | Week 5–6, "HTTP is stateless" |
-| Packet loss | Simulated with `--loss` | Week 3, "Packet loss" (a lost packet may be retransmitted by the previous node, by the source, or not at all) |
+| Connection-management flags | `SYN`, `FIN` and `RST` seen in Wireshark (sections 4.3 and 5.2) | Week 9 / 9.2, "TCP segment structure" |
+| Stateful protocols are harder: if one side crashes, the views of the state may become inconsistent and must be reconciled | The server is *stateful* (holds, owners, expiry). Disconnect-release and `SYNC` are my reconciliation mechanisms. | Week 4/5, "HTTP overview (continued)" (HTTP is stateless; "protocols that maintain state are complex") |
+| Packet loss | Simulated with `--loss` | Week 3, "Packet loss" |
 | Packet sniffer | Wireshark captures in section 4.3 | Week 6, "Network Traffic Analyzer", "Packet sniffer" |
-| Loopback address 127.0.0.1 | Everything was tested on one machine, so Wireshark captures the loopback adapter | Week 12, "What about 127.0.0.1?" |
+| Loopback address 127.0.0.1 | Everything was tested on one machine, so Wireshark captures the loopback adapter | Week 11.2 and Week 12, "What about 127.0.0.1?" |
 
 ---
 
 ## 4. Evidence
 
-All tests were run on my Windows PC with three PowerShell windows (server, Anna, Irene), Python 3.14, and Wireshark 4.6.10 on the loopback adapter.
+All tests were run on my Windows PC with PowerShell windows (server, Anna, Irene), Python 3.14, and Wireshark 4.6.10 on the loopback adapter.
 
 ### 4.1 Test 1: Basic scenario (TCP commands + UDP updates), PowerShell
 
@@ -207,30 +213,32 @@ The server was started with `python server\server.py --loss 0.4`, so it silently
 *Figure 9: Anna's window. Every `hold` receives a TCP reply `OK`, even while UDP datagrams are being lost. Anna's own client also printed `[!]`, since the sender also receives UDP notifications and is subject to the same loss.*
 
 ![Server statistics](screenshots/udp_stats.png)
-*Figure 9b: The `stats` command (answered over TCP) reports `tcp_cmds: 10`, `udp_sent: 14`, `udp_dropped: 8`, `seq: 11`.*
+*Figure 10: The `stats` command (answered over TCP) reports `tcp_cmds: 10`, `udp_sent: 14`, `udp_dropped: 8`, `seq: 11`.*
 
 The server tried to send 14 + 8 = 22 datagrams and dropped 8 of them (36 %), close to the configured 40 % (the drop is random, so the exact rate varies). The total of 22 is also consistent with 11 sequence numbers × 2 registered clients (Anna and Irene), so each change produces one datagram per client and the duplicate-registration bug of section 5.3 is fixed.
 
 **What it proves.** UDP gives no delivery guarantee (Week 7). The commands, carried by TCP, were never lost. The *views*, carried by UDP, did lose updates, but the sequence number let the client notice and repair its map through TCP. This is the answer to the "ghost ticket" pain point.
 
+The screenshots `extra_hold_anna_bis.png` and `server_loss_40.png` (in `docs/screenshots`) show the same run from the server side and a second Anna window.
+
 #### b) Packets seen in Wireshark
 
-Wireshark captured the *Adapter for loopback traffic capture*. The saved capture is `docs/wireshark/liveseat_normal.pcapng` (55 packets: 46 TCP, 8 UDP, 1 ICMP). Scenario recorded: Anna connects (t = 0 s), Irene connects (t ≈ 23.5 s), Anna sends `hold A1` (t ≈ 51.5 s) and `hold A2` (t ≈ 55.1 s), Irene's `buy A1` is refused (t ≈ 128.3 s), Anna's `buy A1` succeeds (t ≈ 134.0 s), and Anna quits (t ≈ 156.9 s).
+Wireshark captured the *Adapter for loopback traffic capture* (the clients and the server talk through 127.0.0.1). The saved capture is `docs/wireshark/liveseat_normal.pcapng` (55 packets: 46 TCP, 8 UDP, 1 ICMP). Scenario recorded: Anna connects (t = 0 s), Irene connects (t ≈ 23.5 s), Anna sends `hold A1` (t ≈ 51.5 s) and `hold A2` (t ≈ 55.1 s), Irene's `buy A1` is refused (t ≈ 128.3 s), Anna's `buy A1` succeeds (t ≈ 134.0 s), and Anna quits (t ≈ 156.9 s).
 
 **Filter `tcp.port == 5000 && tcp.flags.syn == 1`** isolates the start of each TCP connection.
 
 ![TCP handshake](wireshark/01_tcp_handshake.png)
-*Figure 10: Four connections, each opened with `[SYN]` then `[SYN, ACK]`. Each client opens two connections (ports 57748 and 57749 for Anna, 50157 and 50158 for Irene): one for commands and one for SYNC.*
+*Figure 11: Four connections, each opened with `[SYN]` then `[SYN, ACK]`. Each client opens two connections (ports 57748 and 57749 for Anna, 50157 and 50158 for Irene): one for commands and one for SYNC.*
 
-The `[SYN]` packets also negotiate options (`MSS=65495`, `WS=256`, `SACK_PERM`). This proves that TCP sets up a connection and agrees on parameters before any data flows (Week 9, "handshaking initializes sender, receiver state").
+The `[SYN]` packets also negotiate options (`MSS=65495`, `WS=256`, `SACK_PERM`). This shows that TCP sets up a connection and agrees on parameters before any data flows (Week 9, "handshaking initializes sender, receiver state").
 
 **Filter `tcp.port == 5000`** shows the whole conversation.
 
 ![TCP conversation, part 1](wireshark/02_tcp_complet.png)
-*Figure 11a: Handshake (`[SYN]`, `[SYN, ACK]`, `[ACK]`), then the `LOGIN` message (52 bytes), its acknowledgement, and the server's reply of 1148 bytes (the seat map), also acknowledged.*
+*Figure 12: Handshake (`[SYN]`, `[SYN, ACK]`, `[ACK]`), then the `LOGIN` message (52 bytes), its acknowledgement, and the server's reply of 1148 bytes (the seat map), also acknowledged.*
 
 ![TCP conversation, part 2](wireshark/02bis_tcp_complet.png)
-*Figure 11b: Later commands and replies, each followed by an ACK, ending with the two `[RST, ACK]` packets.*
+*Figure 13: Later commands and replies, each followed by an ACK, ending with the two `[RST, ACK]` packets.*
 
 Every data segment is acknowledged, and the ACK number is the next expected byte: after a 52-byte message starting at sequence 1, the acknowledgement is `Ack=53` (Week 9, cumulative ACKs). The packet lengths match the JSON messages exactly:
 
@@ -251,12 +259,12 @@ The 38-byte sync `LOGIN` (against 52 bytes for the main one) shows that the fix 
 **Follow TCP Stream** shows the application messages.
 
 ![TCP stream](wireshark/05_tcp_stream_json.png)
-*Figure 12: The readable JSON commands and replies. The traffic is not encrypted (see limits).*
+*Figure 14: The readable JSON commands and replies. The traffic is not encrypted (see section 6).*
 
 **Filter `udp`** shows the datagrams sent by the server.
 
 ![UDP datagrams](wireshark/03_udp_datagrammes.png)
-*Figure 13: Eight UDP datagrams from the server's UDP socket (port 64383) to the two clients' ports (54169 and 64382). The selected datagram carries `{"seq": 1, "seat": "A1", "state": "HELD"}` (41 bytes of data, 8 bytes of UDP header). The `seq` field is my own addition, because UDP has no sequence numbers.*
+*Figure 15: Eight UDP datagrams from the server's UDP socket (port 64383) to the two clients' ports (54169 and 64382). The selected datagram carries `{"seq": 1, "seat": "A1", "state": "HELD"}` (41 bytes of data, 8 bytes of UDP header). The `seq` field is my own addition, because UDP has no sequence numbers.*
 
 What the capture shows:
 
@@ -265,38 +273,7 @@ What the capture shows:
 * For `hold A1`, the UDP datagrams (frames 31 and 32) leave the server **before** the TCP reply (frame 33). The two channels are independent and no ordering between them is guaranteed.
 * **Frame 54** is an ICMP message "Destination unreachable (Port unreachable)", sent right after frame 53. The datagram of frame 53 went to port 54169, which most likely belonged to Anna's client, whose UDP socket had just been closed. UDP itself reports nothing to the sender; only the network layer (ICMP) notices. My server ignores it.
 
-
-Wireshark captured the *Adapter for loopback traffic capture* (the program and server talk through 127.0.0.1). The saved capture is `docs/wireshark/liveseat_normal.pcapng` (55 packets).
-
-**Filter `tcp.port == 5000 && tcp.flags.syn == 1`** isolates the beginning of each TCP connection.
-
-![TCP handshake](wireshark/01_tcp_handshake.png)
-*Figure 10: `[SYN]` from the client to port 5000, then `[SYN, ACK]` from the server. The final `[ACK]` completes the three-way handshake.*
-
-Proves: TCP establishes a connection before any data flows (Week 9, "handshaking initializes sender, receiver state").
-
-**Filter `tcp.port == 5000`** shows the whole conversation.
-
-![TCP conversation](wireshark/02_tcp_complet.png)
-*Figure 11: Handshake, then data packets for each command, each acknowledged.*
-
-**Follow TCP Stream** shows the application messages.
-
-![TCP stream](wireshark/05_tcp_stream_json.png)
-*Figure 12: The readable JSON commands and replies, for example `{"cmd": "HOLD", "seat": "A1"}` followed by the server's answer.*
-
-Proves: the application protocol is exactly the one defined in section 2. It also shows that the traffic is **not encrypted** (see limits).
-
-**Filter `udp`** shows the datagrams sent by the server.
-
-![UDP datagrams](wireshark/03_udp_datagrammes.png)
-*Figure 13: UDP datagrams from the server to the clients' ephemeral ports. There is no handshake before them and no acknowledgement after them.*
-
-![UDP payload](wireshark/06_udp_payload_seq.png)
-*Figure 14: The payload of one datagram in the bottom pane: `{"seq": ..., "seat": "A1", "state": "HELD"}`. The `seq` field is my own addition, because UDP itself has no sequence numbers.*
-
-![TCP and UDP together](wireshark/07_tcp_et_udp.png)
-*Figure 15: Both protocols in the same capture, visible in the Protocol column.*
+This capture was made before the heartbeat existed, so it contains no heartbeat datagram (see section 4.4 for that).
 
 #### c) Connection teardown
 
@@ -304,6 +281,42 @@ Filter `tcp.port == 5000 && tcp.flags.fin == 1` returned **nothing**. The explan
 
 ![RST packets](wireshark/04_tcp_rst_fermeture_brutale.png)
 *Figure 16: Filter `tcp.port == 5000 && (tcp.flags.fin == 1 || tcp.flags.reset == 1)`. Two packets, frames 51 and 52: `[RST, ACK]` from ports 57748 and 57749 to port 5000, 0.0003 s apart.*
+
+### 4.4 Test 4: UDP heartbeat (detecting a lost last update)
+
+**Problem.** A client only detects a loss when a later datagram arrives. If the last update is lost and nothing follows, its seat map stays stale. I asked an AI coding agent working in my repository to fix this (section 8).
+
+**Design.**
+
+* Every 2 seconds, the server sends each client registered for UDP a small datagram `{"type":"HB","seq":<current seq>}`, called a *heartbeat*.
+* A heartbeat does not increment `seq` and does not change any seat.
+* If a client receives a heartbeat whose `seq` is greater than its own last known `seq`, it knows it missed at least one update and calls `SYNC` over TCP. It prints `[!] Heartbeat annonce une mise a jour manquee -> SYNC via TCP`.
+* When nothing was lost, a heartbeat is invisible: the map is not redrawn.
+* Heartbeats are counted separately (`hb_sent` in `stats`), so `udp_sent` and `udp_dropped` keep their meaning.
+* Heartbeats bypass the simulated loss (`--loss`), which keeps the test deterministic. On a real network a heartbeat can be lost too; the next one, two seconds later, would then trigger the recovery.
+* The server has a new `--seed` option that makes the simulated loss reproducible.
+
+**Analogy with TCP.** TCP's fast retransmit needs three duplicate ACKs, which come from segments sent *after* the lost one (Week 10). When the lost segment is the last one, nothing follows, and TCP relies on its retransmission timer instead. The heartbeat plays the same role for LiveSeat: a time-based safety net behind the gap-based detection.
+
+**Test.** `tests/test_heartbeat.py` starts the server with `--loss 0.5 --seed 0`. With this seed, the loss decisions for the first eight datagrams are `[send, send, drop, drop, send, drop, send, drop]`, so updates 3, 4, 6 and 8 are lost. The test loads the real `client/client.py` and runs its real `udp_listener` (only `draw` is disabled, and `tcp_request` is wrapped to record each `SYNC`). It makes eight `HOLD`s, 0.12 s apart, and checks in order:
+
+1. The gaps seen at updates 5 and 7 each triggered a `SYNC` (reason "gap"); the client is then at `seq=7`.
+2. The client is **stale**: seat A8 is not held, because update 8 was lost and nothing reveals it.
+3. Within 6 seconds, a heartbeat triggers a third `SYNC`, and the map then holds all eight seats at `seq=8`.
+
+**Results.** The test passed 10 times in a row on my PC with my own Python; `test_udp_gap.py` and `load_test.py 30` still pass. Two temporary mutation checks, run by the agent, made the test fail: one with the server's heartbeat loop disabled, one with the client's heartbeat handling disabled.
+
+![Heartbeat in Wireshark](wireshark/08_udp_heartbeat.png)
+*Figure 17: Heartbeat datagrams about every 2 seconds. The payload is `{"type": "HB", "seq": N}`.*
+
+![Heartbeat demo](screenshots/agent_07_demo_heartbeat.png)
+*Figure 18: Irene's window with 80 % simulated loss. She missed an update; within 2 seconds a heartbeat triggers the `SYNC` and her map is repaired without any action from me.*
+
+**Limits of the test.**
+
+* The reason of each `SYNC` is inferred, not read from the client code: a snapshot taken at `seq=8` is counted as caused by the heartbeat. This is valid here because update 8 is the last datagram, so only a heartbeat can follow it.
+* The test relies on timing: the eight `HOLD`s finish about one second before the first heartbeat. On a very slow machine it could fail; running it again solves it.
+* It uses a single UDP client, so each update consumes exactly one loss decision.
 
 ---
 
@@ -343,11 +356,11 @@ done.wait()                    # keep the TCP connection open
 s.close()
 ```
 
-After the fix, the test was repeated with 30 and always produced exactly one winner.
+After the fix, the test produced exactly one winner each time I ran it, including the 30-client run of section 4.2 and the validation run of section 4.4.
 
 **Lessons.**
 
-* The server's state is tied to TCP connections. This is the "stateful protocols are complex" point from Week 5–6: when a peer disappears, the other side must reconcile its view of the state.
+* The server's state is tied to TCP connections. This is the "stateful protocols are complex" point from Week 4/5: when a peer disappears, the other side must reconcile its view of the state.
 * The first version of the test had passed once by pure timing luck. A test that passes by luck is not a proof.
 
 ### 5.2 `RST` instead of `FIN`: reading the Wireshark capture
@@ -366,24 +379,13 @@ After the fix, the test was repeated with 30 and always produced exactly one win
 **What it means.**
 
 * `RST` aborts a connection immediately, with no negotiation. Week 9 lists RST, SYN and FIN as the connection-management flags in the TCP header.
-* The client ended without explicitly closing its sockets, so the connections were torn down abruptly (I did not prove the exact cause inside Windows; the code simply never called `shutdown()` or `close()`).
+* The client ended without explicitly closing its sockets, so the connections were torn down abruptly (I did not prove the exact cause inside Windows; the code simply never calls `shutdown()` or `close()` on them).
 * There are **two** packets because each client opens **two** TCP connections (commands and sync), each with its own ephemeral port.
 * The server still noticed the disconnection and released the seats of that client, so the application behaved correctly. Only the *style* of closing was not clean.
 
-**Fix.** At the end of `client/client.py`, after the input loop, the client now closes both connections explicitly:
+**Decision.** I did not change the client for this. The behavior is harmless for this project and it is a real observation from the capture, so I kept it and listed the clean close as an improvement (section 7). The fix would be to call `shutdown(socket.SHUT_RDWR)` and `close()` on both sockets after the input loop, which should produce `[FIN, ACK]` packets instead.
 
-```python
-    for sk in (tsock, ssock):
-        try:
-            sk.shutdown(socket.SHUT_RDWR)   # sends FIN
-        except OSError:
-            pass
-        sk.close()
-```
-
-**TODO** after applying the fix, capture again and insert the `[FIN, ACK]` screenshot here (`wireshark/04b_tcp_fin.png`), or delete this line if you keep only the RST capture.
-
-**Side observation.** Earlier, while the server was not running, my client failed with `ConnectionRefusedError [WinError 10061]`. At the packet level this is a `[SYN]` answered by `[RST]`: the operating system tells the client that nobody listens on that port. UDP would give no such feedback at send time.
+**Side observation.** Earlier, while the server was not running, my client failed with `ConnectionRefusedError [WinError 10061]`. At the packet level this is a `[SYN]` answered by `[RST]`: the operating system tells the client that nobody listens on that port. UDP has no connection setup, so there is nothing to refuse at that stage. A UDP sender can still learn about a closed port, but only afterwards, through an ICMP "Port unreachable" message (frame 54 in section 4.3).
 
 ### 5.3 The duplicate UDP datagrams from the SYNC channel
 
@@ -400,14 +402,27 @@ After the fix, the test was repeated with 30 and always produced exactly one win
 
 **Lesson.** UDP has no connection: the server cannot tell that two registrations are the same receiver, so duplicates are silently accepted. Handling duplicates and ordering is the application's job when using UDP (Week 7).
 
+### 5.4 The agent's first heartbeat test passed for the wrong reason
+
+**Symptom.** The agent reported `test_heartbeat.py` as passing 10 times out of 10 and described it as verifying recovery by heartbeat.
+
+**Investigation.** Reading the test, a review with the chat assistant showed that all eight `HOLD`s were sent before the test read the UDP socket. The first gap (update 5) triggered a `SYNC`, and that snapshot was taken at `seq=8`, so it already contained seat A8, the seat whose update was lost. Running the test with the heartbeat's `SYNC` removed from the client logic showed that it still passed (updates received `[1, 2, 5, 7]`, one `SYNC`, caused by the gap). The only thing the test really verified was that a heartbeat arrives.
+
+**Fix.** I sent this finding to the agent. It rewrote the test: the test now runs the real `udp_listener` of `client.py`, spaces the `HOLD`s, asserts that the client is stale before the heartbeat, and asserts that the heartbeat triggers the repairing `SYNC`. The agent then ran two mutation checks (server heartbeat disabled, client heartbeat handling disabled); both make the test fail.
+
+**Lessons.** A test proves nothing until you have seen it fail for the right reason. The agent's summary described the intention of the code, not what it actually checked, so reviewing the agent's output was necessary.
+
+---
 
 ## 6. Limits of the project
 
 * **State in memory only.** If the server restarts, all holds and sales are lost. A database would be needed for a real system.
 * **No authentication.** `LOGIN` accepts any name. Two clients with the same name would share one UDP registration, and anyone can claim any identity.
-* **No encryption.** Wireshark shows the JSON in clear text (Figure 12). A real system would use TLS.
-* **A lost last packet is not detected until the next one arrives.** A client notices a loss only when a *later* `seq` shows a gap. If the very last update is lost and nothing follows, the client keeps a stale map. I could see a map one seat behind in my loss test.
-* **Simulated loss is not network loss.** `--loss` drops datagrams randomly on the sender side. Real networks lose packets in bursts, reorder them, and add delay. Everything was tested on the loopback interface of one machine.
+* **No encryption.** Wireshark shows the JSON in clear text (Figure 14). A real system would use TLS.
+* **Detection is not instant.** A lost last update is noticed at the next heartbeat, up to 2 seconds later (the interval can be reduced at the cost of more traffic).
+* **Stale datagrams are still applied.** The client updates a seat even when a datagram's `seq` is not newer than its last known `seq`. A late datagram arriving after a `SYNC` could therefore overwrite a newer state. Ignoring datagrams with `seq <= last_seq` would fix this.
+* **Abrupt TCP close.** The client never closes its sockets explicitly, which produces `RST` instead of `FIN` (section 5.2).
+* **Simulated loss is not network loss.** `--loss` drops datagrams randomly on the sender side. Real networks lose packets in bursts, reorder them, and add delay. Heartbeats bypass the simulated loss. Everything was tested on the loopback interface of one machine.
 * **Unicast, not broadcast or multicast.** The server sends one datagram per client, so the work grows with the number of clients.
 * **Single process, single hall.** One server process and one hall of 100 seats. The load test only attacks a single seat.
 * **Console client only.** Easy to test and capture, but not user-friendly.
@@ -417,9 +432,12 @@ After the fix, the test was repeated with 30 and always produced exactly one win
 
 ## 7. Possible improvements
 
+The periodic check against lost last updates is already implemented (the UDP heartbeat, section 4.4).
+
 | Improvement | Problem it solves |
 |---|---|
-| **Periodic `SYNC`** (for example every 5 s) or a heartbeat datagram with the current `seq` | Detects a lost *last* packet; about 10 lines of code |
+| **Ignore datagrams with `seq <= last_seq`** | A late datagram can no longer overwrite a newer state |
+| **Close sockets cleanly** (`shutdown` + `close`) | `FIN` instead of `RST` at exit |
 | **Database** (SQLite) | State survives a restart |
 | **Web interface** (WebSocket gateway, colored seat map) | Much more usable and a better demo |
 | **Authentication and TLS** | Identity and confidentiality |
@@ -432,11 +450,36 @@ After the fix, the test was repeated with 30 and always produced exactly one win
 
 ## 8. Use of Agentic AI
 
-AI assistance was used to propose the architecture, generate the first version of the server, client and tests, and review the code. The details (prompts, mistakes made by the AI, and what I corrected or understood myself) are in [`AI_LOG.md`](../AI_LOG.md).
+AI assistance was used in two ways. The details (prompts, mistakes made by the AI, and what I corrected or understood myself) are in [`AI_LOG.md`](../AI_LOG.md).
 
-Two errors made by the AI are described in this report: the load test that closed connections too early (section 5.1), and the sync channel that registered a second UDP target (section 5.3).
+| Part of the project | How the AI worked | What I did |
+|---|---|---|
+| Idea, architecture, first server, client and tests | A chat assistant proposed the idea and the protocol split, then generated code and ran it in its own sandbox; I copied the files to my PC by hand | Chose the project, ran everything on my PC, took the screenshots and the Wireshark capture, reported every error |
+| Debugging | The assistant explained the errors I pasted (PowerShell paths, port in use, double reservation, `RST`) | Reproduced each problem, understood the cause, wrote sections 5.1 to 5.3 |
+| Report | The assistant drafted text and checked course references against my slides | Corrected the content to match what I observed (for example frame 54, `RST` instead of `FIN`) |
+| Heartbeat feature | Worked as a **coding agent inside my repository**: read the code, proposed a plan, edited `server.py` and `client.py`, created a test and ran commands in my terminal | Approved the plan with four requirements, questioned its first seed search, reviewed the diff, sent it a review of its test, and re-ran every test on my own Python |
 
-**TODO** write two or three sentences in your own words: which tool(s) you used, and what you understood and changed yourself.
+The agentic part is the loop used when producing code: write, run, observe, fix. For the first version of the project, this loop ran in the assistant's sandbox and I copied the files by hand. For the heartbeat (section 4.4), the loop ran in my repository: the agent used GitHub Copilot in agent mode in VS Code (model: Copilot fusion). I controlled it as follows:
+
+* I approved its plan after adding four requirements: no redraw on a heartbeat, explicit handling of the missing `seat` field, a deterministic test, and a separate heartbeat counter.
+* I questioned its first search for a random seed before accepting it.
+* With the chat assistant, I reviewed the diff and noticed that heartbeats bypass the simulated loss (section 4.4).
+* A review of its test showed that it passed for the wrong reason (section 5.4); I sent the finding to the agent, which rewrote the test and ran two mutation checks.
+* The agent's terminal could not find my Python and used another interpreter, so I re-ran every test myself.
+
+![Agent plan](screenshots/agent_01_plan.png)
+*Figure 19: The agent's plan before it edited anything.*
+
+![Plan approval](screenshots/agent_02_approval.png)
+*Figure 20: My approval of the plan, with my four requirements.*
+
+![Review feedback](screenshots/agent_08_review_feedback.png)
+*Figure 21: The review of the agent's first test that I sent back to it (part 1; part 2 is `agent_08bis_review_feedback.png`).*
+
+![Mutation checks](screenshots/agent_09_mutation_checks.png)
+*Figure 22: The agent's two mutation checks on the rewritten test.*
+
+The AI made mistakes that I had to catch: the load test that closed connections too early (section 5.1), the sync channel that registered a second UDP target (section 5.3), the heartbeat test that passed for the wrong reason (section 5.4), and a client that never closes its sockets (section 5.2). The lesson I keep is that AI output has to be run, observed in Wireshark, and questioned, not trusted because it looks complete.
 
 ---
 
@@ -446,8 +489,10 @@ Two errors made by the AI are described in this report: the load test that close
 python server\server.py                  # terminal 1
 python client\client.py anna             # terminal 2
 python client\client.py irene            # terminal 3
-python tests\load_test.py 30             # terminal 4 (30 clients, one seat)
+python tests\load_test.py 30             # terminal 4 (30 clients, one seat; server must be running)
 python server\server.py --loss 0.4       # restart server with 40 % UDP loss
+python tests\test_udp_gap.py             # UDP gap recovery (starts its own server)
+python tests\test_heartbeat.py           # heartbeat recovery (starts its own server)
 ```
 
 Wireshark: capture *Adapter for loopback traffic capture*, filters `tcp.port == 5000` and `udp`.

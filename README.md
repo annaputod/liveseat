@@ -35,6 +35,15 @@ python client\client.py irene              # window 3
 
 Client commands: `hold A5`, `buy A5`, `release A5`, `sync`, `stats`, `quit`.
 
+### Demo with a graphical client (tkinter)
+
+```powershell
+.\demo.bat                                  # server (40 % UDP loss) + two windows: anna and irene
+python client\gui_client.py anna            # or one graphical client by hand (server must be running)
+```
+
+Click a seat, then Hold, Buy or Release. The log under the grid shows each message with its protocol (`TCP` or `UDP`), the `[gap]` and heartbeat `SYNC`s, and `Stats`.
+
 Server options:
 
 ```powershell
@@ -91,11 +100,13 @@ The saved capture is `docs/wireshark/liveseat_normal.pcapng`.
 ```
 liveseat/
 ├── README.md
+├── demo.bat launches server + 2 graphical clients
 ├── AI_LOG.md
 ├── server/
 │   └── server.py            asyncio server: TCP commands, UDP updates, heartbeat
 ├── client/
 │   └── client.py            console client (two TCP connections + UDP listener)
+│   └── gui_client.py   graphical client (tkinter)           
 ├── tests/
 │   ├── load_test.py         30 clients on one seat
 │   ├── test_udp_gap.py      gap detection and SYNC

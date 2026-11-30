@@ -318,6 +318,15 @@ Filter `tcp.port == 5000 && tcp.flags.fin == 1` returned **nothing**. The explan
 * The test relies on timing: the eight `HOLD`s finish about one second before the first heartbeat. On a very slow machine it could fail; running it again solves it.
 * It uses a single UDP client, so each update consumes exactly one loss decision.
 
+### 4.5 Graphical client (for the demo)
+
+To make the project easier to show, I added a small graphical client, `client/gui_client.py` (tkinter, standard library). It does not change the server or the protocol: it opens the same two TCP connections and the same UDP socket as the console client. The grid shows free, held and sold seats, and a log prints every message with its protocol (`TCP` replies, `UDP` updates, gap and heartbeat `SYNC`s). `demo.bat` starts the server with 40 % simulated loss and two windows (Anna and Irene).
+
+![Graphical client](screenshots/gui_anna_irene.png)
+*Figure 23: Anna and Irene's windows. Irene's grid follows Anna's `HOLD`s through UDP; the log shows the lost updates being repaired by `SYNC`.*
+
+The interface is only a presentation layer: all protocol behavior is the one tested in sections 4.1 to 4.4. The GUI was generated with the AI and I tested it by hand; its network layer was also run against the real server (commands, UDP updates, gap and heartbeat recovery). Closing a window closes both TCP connections explicitly, which should produce `FIN` instead of the `RST` of section 5.2.
+
 ---
 
 ## 5. Problems encountered
@@ -425,7 +434,7 @@ After the fix, the test produced exactly one winner each time I ran it, includin
 * **Simulated loss is not network loss.** `--loss` drops datagrams randomly on the sender side. Real networks lose packets in bursts, reorder them, and add delay. Heartbeats bypass the simulated loss. Everything was tested on the loopback interface of one machine.
 * **Unicast, not broadcast or multicast.** The server sends one datagram per client, so the work grows with the number of clients.
 * **Single process, single hall.** One server process and one hall of 100 seats. The load test only attacks a single seat.
-* **Console client only.** Easy to test and capture, but not user-friendly.
+* **Basic interface**. A console client and a simple tkinter client; no web interface
 * **Coarse expiry.** The expiry loop runs once per second.
 
 ---

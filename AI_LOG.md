@@ -6,8 +6,8 @@ This log records how AI was used in the making of LiveSeat: what I asked, what c
 
 | Tool | Used for |
 |---|---|
-| Claude (chat assistant, with a sandbox to run code) | Idea, architecture, first version of the code, debugging help, report drafting, review of the agent's work |
-| GitHub Copilot, agent mode in VS Code (model: Copilot Fusion) | Coding agent working directly in my repository for the heartbeat feature (rows 11 and 12) |
+| Claude (chat assistant, with a sandbox to run code) | Project plan, architecture, first version of the code, debugging help, report drafting, review of the agent's work |
+| GitHub Copilot, agent mode in VS Code (model: Copilot Fusion) | Coding agent working directly in my repository for the heartbeat feature (rows 9 and 10) |
 
  I ran everything on my own PC (Windows, PowerShell, Wireshark) before putting it in the report. Nothing in the report comes from the AI's sandbox alone.
 

@@ -44,6 +44,9 @@ python client\gui_client.py anna            # or one graphical client by hand (s
 
 Click a seat, then Hold, Buy or Release. The log under the grid shows each message with its protocol (`TCP` or `UDP`), the `[gap]` and heartbeat `SYNC`s, and `Stats`.
 
+![Graphical client: Anna and Irene](docs/screenshots/gui_anna_irene.png)
+*Anna (left) and Irene (right). Irene's grid follows Anna's actions through UDP; the log shows each message with its protocol.*
+
 Server options:
 
 ```powershell
@@ -100,12 +103,12 @@ The saved capture is `docs/wireshark/liveseat_normal.pcapng`.
 ```
 liveseat/
 ├── README.md
-├── demo.bat launches server + 2 graphical clients
+├── demo.bat                 launches server + 2 graphical clients
 ├── AI_LOG.md
 ├── server/
 │   └── server.py            asyncio server: TCP commands, UDP updates, heartbeat
 ├── client/
-│   └── client.py            console client (two TCP connections + UDP listener)
+│   ├── client.py            console client (two TCP connections + UDP listener)
 │   └── gui_client.py   graphical client (tkinter)           
 ├── tests/
 │   ├── load_test.py         30 clients on one seat

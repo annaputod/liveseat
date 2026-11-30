@@ -323,7 +323,7 @@ Filter `tcp.port == 5000 && tcp.flags.fin == 1` returned **nothing**. The explan
 To make the project easier to show, I added a small graphical client, `client/gui_client.py` (tkinter, standard library). It does not change the server or the protocol: it opens the same two TCP connections and the same UDP socket as the console client. The grid shows free, held and sold seats, and a log prints every message with its protocol (`TCP` replies, `UDP` updates, gap and heartbeat `SYNC`s). `demo.bat` starts the server with 40 % simulated loss and two windows (Anna and Irene).
 
 ![Graphical client](screenshots/gui_anna_irene.png)
-*Figure 23: Anna and Irene's windows. Irene's grid follows Anna's `HOLD`s through UDP; the log shows the lost updates being repaired by `SYNC`.*
+*Figure 19: Anna and Irene's windows. Irene's grid follows Anna's `HOLD`s through UDP; the log shows the lost updates being repaired by `SYNC`.*
 
 The interface is only a presentation layer: all protocol behavior is the one tested in sections 4.1 to 4.4. The GUI was generated with the AI and I tested it by hand; its network layer was also run against the real server (commands, UDP updates, gap and heartbeat recovery). Closing a window closes both TCP connections explicitly, which should produce `FIN` instead of the `RST` of section 5.2.
 
@@ -430,7 +430,7 @@ After the fix, the test produced exactly one winner each time I ran it, includin
 * **No encryption.** Wireshark shows the JSON in clear text (Figure 14). A real system would use TLS.
 * **Detection is not instant.** A lost last update is noticed at the next heartbeat, up to 2 seconds later (the interval can be reduced at the cost of more traffic).
 * **Stale datagrams are still applied.** The client updates a seat even when a datagram's `seq` is not newer than its last known `seq`. A late datagram arriving after a `SYNC` could therefore overwrite a newer state. Ignoring datagrams with `seq <= last_seq` would fix this.
-* **Abrupt TCP close.** The client never closes its sockets explicitly, which produces `RST` instead of `FIN` (section 5.2).
+* **Abrupt TCP close.** The client never closes its sockets explicitly, the console client; the graphical client closes both connections explicitly which produces `RST` instead of `FIN` (section 5.2). 
 * **Simulated loss is not network loss.** `--loss` drops datagrams randomly on the sender side. Real networks lose packets in bursts, reorder them, and add delay. Heartbeats bypass the simulated loss. Everything was tested on the loopback interface of one machine.
 * **Unicast, not broadcast or multicast.** The server sends one datagram per client, so the work grows with the number of clients.
 * **Single process, single hall.** One server process and one hall of 100 seats. The load test only attacks a single seat.
@@ -463,7 +463,7 @@ AI assistance was used in two ways. The details (prompts, mistakes made by the A
 
 | Part of the project | How the AI worked | What I did |
 |---|---|---|
-| Idea, architecture, first server, client and tests | A chat assistant proposed the idea and the protocol split, then generated code and ran it in its own sandbox; I copied the files to my PC by hand | Chose the project, ran everything on my PC, took the screenshots and the Wireshark capture, reported every error |
+| Idea, architecture, first server, client and tests | A chat assistant helped me turn the assignment requirements into a plan and proposed the protocol split, then generated code and ran it in its own sandbox; I copied the files to my PC by hand | Chose the project, ran everything on my PC, took the screenshots and the Wireshark capture, reported every error |
 | Debugging | The assistant explained the errors I pasted (PowerShell paths, port in use, double reservation, `RST`) | Reproduced each problem, understood the cause, wrote sections 5.1 to 5.3 |
 | Report | The assistant drafted text and checked course references against my slides | Corrected the content to match what I observed (for example frame 54, `RST` instead of `FIN`) |
 | Heartbeat feature | Worked as a **coding agent inside my repository**: read the code, proposed a plan, edited `server.py` and `client.py`, created a test and ran commands in my terminal | Approved the plan with four requirements, questioned its first seed search, reviewed the diff, sent it a review of its test, and re-ran every test on my own Python |
@@ -477,16 +477,16 @@ The agentic part is the loop used when producing code: write, run, observe, fix.
 * The agent's terminal could not find my Python and used another interpreter, so I re-ran every test myself.
 
 ![Agent plan](screenshots/agent_01_plan.png)
-*Figure 19: The agent's plan before it edited anything.*
+*Figure 20: The agent's plan before it edited anything.*
 
 ![Plan approval](screenshots/agent_02_approval.png)
-*Figure 20: My approval of the plan, with my four requirements.*
+*Figure 21: My approval of the plan, with my four requirements.*
 
 ![Review feedback](screenshots/agent_08_review_feedback.png)
-*Figure 21: The review of the agent's first test that I sent back to it (part 1; part 2 is `agent_08bis_review_feedback.png`).*
+*Figure 22: The review of the agent's first test that I sent back to it (part 1; part 2 is `agent_08bis_review_feedback.png`).*
 
 ![Mutation checks](screenshots/agent_09_mutation_checks.png)
-*Figure 22: The agent's two mutation checks on the rewritten test.*
+*Figure 23: The agent's two mutation checks on the rewritten test.*
 
 The AI made mistakes that I had to catch: the load test that closed connections too early (section 5.1), the sync channel that registered a second UDP target (section 5.3), the heartbeat test that passed for the wrong reason (section 5.4), and a client that never closes its sockets (section 5.2). The lesson I keep is that AI output has to be run, observed in Wireshark, and questioned, not trusted because it looks complete.
 

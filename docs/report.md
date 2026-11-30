@@ -430,7 +430,7 @@ After the fix, the test produced exactly one winner each time I ran it, includin
 * **No encryption.** Wireshark shows the JSON in clear text (Figure 14). A real system would use TLS.
 * **Detection is not instant.** A lost last update is noticed at the next heartbeat, up to 2 seconds later (the interval can be reduced at the cost of more traffic).
 * **Stale datagrams are still applied.** The client updates a seat even when a datagram's `seq` is not newer than its last known `seq`. A late datagram arriving after a `SYNC` could therefore overwrite a newer state. Ignoring datagrams with `seq <= last_seq` would fix this.
-* **Abrupt TCP close.** The client never closes its sockets explicitly, the console client; the graphical client closes both connections explicitly which produces `RST` instead of `FIN` (section 5.2). 
+* **Abrupt TCP close (console client).** The console client never closes its sockets explicitly, which produces `RST` instead of `FIN` (section 5.2). The graphical client closes both connections explicitly.
 * **Simulated loss is not network loss.** `--loss` drops datagrams randomly on the sender side. Real networks lose packets in bursts, reorder them, and add delay. Heartbeats bypass the simulated loss. Everything was tested on the loopback interface of one machine.
 * **Unicast, not broadcast or multicast.** The server sends one datagram per client, so the work grows with the number of clients.
 * **Single process, single hall.** One server process and one hall of 100 seats. The load test only attacks a single seat.

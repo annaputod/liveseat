@@ -4,7 +4,7 @@
 **Assignment:** No. 4, "Build Something"
 **Name :** Anna PUTOD
 **Student ID :** 26040188
-**GitHub link:** **TODO**
+**GitHub link:** https://github.com/annaputod/liveseat.git
 
 ---
 
@@ -12,7 +12,7 @@
 
 ### What LiveSeat does
 
-LiveSeat is a small concert ticketing system. A central server owns the seat map of a concert hall (10 rows × 10 seats). Several clients connect at the same time, see the seat map update live, and try to reserve and buy seats. The server guarantees that **one seat can never be sold to two people**.
+So LiveSeat is a small concert ticketing system. A central server owns the seat map of a concert hall (10 rows × 10 seats). Several clients connect at the same time, see the seat map update live, and try to reserve and buy seats. The server guarantees that **one seat can never be sold to two people**.
 
 A client can do the following:
 
@@ -40,7 +40,7 @@ I wanted to see whether these problems can be explained, and partly solved, by c
 | Slow refresh | The server *pushes* every change to every client in a small UDP datagram, so clients never have to poll. |
 | Ghost tickets | Every datagram has a sequence number. If a client misses one, it detects the gap and downloads the full map over TCP. A stale view is repaired automatically. |
 
-The assignment requires TCP and/or UDP in the backend and a real demonstration of how they work. LiveSeat uses **both**, each where it fits best.
+The assignment requires TCP and/or UDP in the backend and a real demonstration of how they work. LiveSeat uses both, each where it fits best.
 
 ---
 
@@ -71,7 +71,7 @@ The assignment requires TCP and/or UDP in the backend and a real demonstration o
 | TCP connection to port 5000 | client ↔ server | commands and replies (`LOGIN`, `HOLD`, `BUY`, `RELEASE`, `SYNC`, `STATS`) |
 | UDP socket on a port chosen by the OS | server → client | seat-change notifications |
 
-(The client actually opens *two* TCP connections: one for commands and one reserved for `SYNC`, so that the UDP thread and the command loop never read from the same socket. See section 5.3.)
+(The client actually opens two TCP connections: one for commands and one reserved for `SYNC`, so that the UDP thread and the command loop never read from the same socket. See section 5.3.)
 
 **Message format.** Application messages are one JSON object per line.
 
@@ -96,7 +96,7 @@ Anna                      Server                      Irene
 
 **Other design rules**
 
-* A `HOLD` expires automatically (45 s by default, 120 s in my demos). An expiry loop runs every second and releases the seat, which also produces a UDP notification.
+* A `HOLD` expires automatically (45 s by default, 120 s in my demos to make it easier). An expiry loop runs every second and releases the seat, which also produces a UDP notification.
 * When a client disconnects, the server releases every seat it was holding.
 * Loss can be *simulated* with `--loss 0.4`: the server then randomly drops 40 % of its UDP datagrams before sending them, which makes the recovery mechanism easy to demonstrate.
 * Datagrams are sent to each registered client individually (unicast). The client announces its UDP port in `LOGIN`.
@@ -111,7 +111,7 @@ Anna                      Server                      Irene
 |---|---|---|---|
 | Connection and `LOGIN` | **TCP** | TCP is connection-oriented: a handshake initializes the state of sender and receiver *before* any data is exchanged. The server needs to know who is who. | Week 9, "TCP overview"; Week 10, TCP socket flow (`bind`, `listen`, `accept`, `connect`) |
 | `HOLD`, `BUY`, `RELEASE` | **TCP** | These commands change money-related state. A lost or reordered command would corrupt the seat map (a `BUY` arriving before its `HOLD` makes no sense). TCP gives a reliable, in-order byte stream with ACKs and retransmission. | Week 9, "TCP overview", "sequence numbers, ACKs", "retransmission scenarios"; Week 6-2, "Two principal Internet transport protocols" |
-| `SYNC` (full seat map) | **TCP** | The reply is about 1 KB (100 seats) and must arrive complete and correct. TCP is a byte stream with *no message boundaries*, so I end each message with a newline. | Week 9, "TCP overview" (reliable, in-order byte stream, no message boundaries) |
+| `SYNC` (full seat map) | **TCP** | The reply is 1148 bytes in the capture (100 seats) and must arrive complete and correct. TCP is a byte stream with *no message boundaries*, so I end each message with a newline. | Week 9, "TCP overview" (reliable, in-order byte stream, no message boundaries) |
 | Live seat updates | **UDP** | Small, frequent, one-way messages. UDP has no handshake, no connection state, and a small 8-byte header (TCP: 20 bytes). If one datagram is lost, the next one carries newer information, so retransmitting an old update would even be useless. | Week 7, "UDP: User Datagram Protocol" (no connection establishment, small header, "best effort"); Week 11, TCP segment 20 B vs UDP segment 8 B |
 | Loss detection (`seq`) and repair | **UDP + TCP** | UDP provides no sequence numbers and no ACKs, so I add reliability *in the application*: a sequence number in each datagram, and a TCP `SYNC` when a gap is seen. | Week 7, "if reliable transfer needed over UDP (e.g., HTTP/3): add needed reliability at application layer"; Week 9, "TCP fast retransmit" |
 | `STATS` | **TCP** | Request/response query, must be reliable. | Week 9 |
@@ -127,7 +127,7 @@ Differences to be aware of: TCP sequence numbers count **bytes** and the receive
 ### 3.3 Why not use only one protocol?
 
 * **Only UDP:** buying a seat would need its own acknowledgements, retransmissions, ordering and duplicate detection, in other words a re-implementation of TCP, with a real risk of double bookings.
-* **Only TCP:** it would work, but every update would go through TCP's retransmission and in-order delivery. A single lost segment delays everything queued behind it (a standard TCP behavior). For a *live view*, the most recent state is worth more than a delayed old one.
+* **Only TCP:** it would work, but every update would go through TCP's retransmission and in-order delivery. A single lost segment delays everything queued behind it (a standard TCP behavior). For an efficient live view, the most recent state is worth more than a delayed old one.
 
 Using both lets each protocol do the job it is designed for.
 
@@ -148,7 +148,7 @@ Using both lets each protocol do the job it is designed for.
 
 ## 4. Evidence
 
-All tests were run on one Windows PC with three PowerShell windows (server, Anna, Irene), Python 3.14, and Wireshark 4.6.10 on the loopback adapter.
+All tests were run on my Windows PC with three PowerShell windows (server, Anna, Irene), Python 3.14, and Wireshark 4.6.10 on the loopback adapter.
 
 ### 4.1 Test 1: Basic scenario (TCP commands + UDP updates), PowerShell
 
@@ -176,7 +176,7 @@ All tests were run on one Windows PC with three PowerShell windows (server, Anna
 | Anna receives an explicit reply to each command | TCP request/response: every command is answered |
 | Irene's map changes without her doing anything | The server pushes updates in UDP datagrams |
 | Only the holder can buy | The server enforces ownership |
-| Seats can also expire: in one of my runs the `H` went back to `.` on both maps and a later `buy` returned `NOT_HELD_BY_YOU` | The expiry loop works (I only understood this after thinking about why `buy` failed: more than the allowed time had passed) |
+| Seats can also expire: in one of my runs the `H` went back to `.` on both maps and a later `buy` returned `NOT_HELD_BY_YOU` | The expiry loop works (I understood this after thinking about why `buy` failed: the allowed time had passed) |
 
 ### 4.2 Test 2: Many clients on the same seat (concurrency)
 
@@ -185,7 +185,7 @@ All tests were run on one Windows PC with three PowerShell windows (server, Anna
 ![Load test](screenshots/07_load_test.png)
 *Figure 6: Output of the load test.*
 
-**Result.** **TODO** copy your real output here, for example: `30 clients -> 1 gagnant(s): [..]` and `OK : aucune double reservation`.
+**Result.** The test printed `30 clients -> 1 winner(s): [29]` and `OK : there are no double reservation`: exactly one client (number 29) obtained seat E5.
 
 **What it proves.** The server decides on one request at a time. Inside `Hall.handle()` there is no `await` between checking that the seat is free and marking it as held, so with asyncio's single event loop two requests can never interleave. The *first* request to be processed wins; all others receive `SEAT_TAKEN`. This addresses the first pain point from section 1.
 
@@ -206,9 +206,65 @@ The server was started with `python server\server.py --loss 0.4`, so it silently
 ![TCP replies](screenshots/tcp_hold_anna.png)
 *Figure 9: Anna's window. Every `hold` receives a TCP reply `OK`, even while UDP datagrams are being lost. Anna's own client also printed `[!]`, since the sender also receives UDP notifications and is subject to the same loss.*
 
+![Server statistics](screenshots/udp_stats.png)
+*Figure 9b: The `stats` command (answered over TCP) reports `tcp_cmds: 10`, `udp_sent: 14`, `udp_dropped: 8`, `seq: 11`.*
+
+The server tried to send 14 + 8 = 22 datagrams and dropped 8 of them (36 %), close to the configured 40 % (the drop is random, so the exact rate varies). The total of 22 is also consistent with 11 sequence numbers × 2 registered clients (Anna and Irene), so each change produces one datagram per client and the duplicate-registration bug of section 5.3 is fixed.
+
 **What it proves.** UDP gives no delivery guarantee (Week 7). The commands, carried by TCP, were never lost. The *views*, carried by UDP, did lose updates, but the sequence number let the client notice and repair its map through TCP. This is the answer to the "ghost ticket" pain point.
 
 #### b) Packets seen in Wireshark
+
+Wireshark captured the *Adapter for loopback traffic capture*. The saved capture is `docs/wireshark/liveseat_normal.pcapng` (55 packets: 46 TCP, 8 UDP, 1 ICMP). Scenario recorded: Anna connects (t = 0 s), Irene connects (t ≈ 23.5 s), Anna sends `hold A1` (t ≈ 51.5 s) and `hold A2` (t ≈ 55.1 s), Irene's `buy A1` is refused (t ≈ 128.3 s), Anna's `buy A1` succeeds (t ≈ 134.0 s), and Anna quits (t ≈ 156.9 s).
+
+**Filter `tcp.port == 5000 && tcp.flags.syn == 1`** isolates the start of each TCP connection.
+
+![TCP handshake](wireshark/01_tcp_handshake.png)
+*Figure 10: Four connections, each opened with `[SYN]` then `[SYN, ACK]`. Each client opens two connections (ports 57748 and 57749 for Anna, 50157 and 50158 for Irene): one for commands and one for SYNC.*
+
+The `[SYN]` packets also negotiate options (`MSS=65495`, `WS=256`, `SACK_PERM`). This proves that TCP sets up a connection and agrees on parameters before any data flows (Week 9, "handshaking initializes sender, receiver state").
+
+**Filter `tcp.port == 5000`** shows the whole conversation.
+
+![TCP conversation, part 1](wireshark/02_tcp_complet.png)
+*Figure 11a: Handshake (`[SYN]`, `[SYN, ACK]`, `[ACK]`), then the `LOGIN` message (52 bytes), its acknowledgement, and the server's reply of 1148 bytes (the seat map), also acknowledged.*
+
+![TCP conversation, part 2](wireshark/02bis_tcp_complet.png)
+*Figure 11b: Later commands and replies, each followed by an ACK, ending with the two `[RST, ACK]` packets.*
+
+Every data segment is acknowledged, and the ACK number is the next expected byte: after a 52-byte message starting at sequence 1, the acknowledgement is `Ack=53` (Week 9, cumulative ACKs). The packet lengths match the JSON messages exactly:
+
+| Frame | Direction | Payload | Content |
+|---|---|---|---|
+| 4 | Anna → server | 52 bytes | `LOGIN` with `udp_port` |
+| 6 | server → Anna | 1148 bytes | the seat map |
+| 11 | Anna (sync channel) → server | 38 bytes | `LOGIN` **without** `udp_port` |
+| 29 | Anna → server | 30 bytes | `HOLD A1` |
+| 33 | server → Anna | 36 bytes | `{"status": "OK", "expires_in": 120}` |
+| 41 | Irene → server | 29 bytes | a `BUY` command |
+| 43 | server → Irene | 47 bytes | `{"status": "ERR", "reason": "NOT_HELD_BY_YOU"}` |
+| 45 | Anna → server | 29 bytes | a `BUY` command |
+| 49 | server → Anna | 17 bytes | `{"status": "OK"}` |
+
+The 38-byte sync `LOGIN` (against 52 bytes for the main one) shows that the fix of section 5.3 is in place.
+
+**Follow TCP Stream** shows the application messages.
+
+![TCP stream](wireshark/05_tcp_stream_json.png)
+*Figure 12: The readable JSON commands and replies. The traffic is not encrypted (see limits).*
+
+**Filter `udp`** shows the datagrams sent by the server.
+
+![UDP datagrams](wireshark/03_udp_datagrammes.png)
+*Figure 13: Eight UDP datagrams from the server's UDP socket (port 64383) to the two clients' ports (54169 and 64382). The selected datagram carries `{"seq": 1, "seat": "A1", "state": "HELD"}` (41 bytes of data, 8 bytes of UDP header). The `seq` field is my own addition, because UDP has no sequence numbers.*
+
+What the capture shows:
+
+* There is no handshake before the datagrams and no acknowledgement after them.
+* Datagrams come in **pairs**, one per registered client: frames 31/32 (`hold A1`), 37/38 (`hold A2`), 47/48 (`buy A1`), 53/55 (release of A2 when Anna disconnects). With the duplicate-registration bug of section 5.3 there would be four per change.
+* For `hold A1`, the UDP datagrams (frames 31 and 32) leave the server **before** the TCP reply (frame 33). The two channels are independent and no ordering between them is guaranteed.
+* **Frame 54** is an ICMP message "Destination unreachable (Port unreachable)", sent right after frame 53. The datagram of frame 53 went to port 54169, which most likely belonged to Anna's client, whose UDP socket had just been closed. UDP itself reports nothing to the sender; only the network layer (ICMP) notices. My server ignores it.
+
 
 Wireshark captured the *Adapter for loopback traffic capture* (the program and server talk through 127.0.0.1). The saved capture is `docs/wireshark/liveseat_normal.pcapng` (55 packets).
 
@@ -287,7 +343,7 @@ done.wait()                    # keep the TCP connection open
 s.close()
 ```
 
-After the fix, the test was repeated with 30 and 100 clients and always produced exactly one winner.
+After the fix, the test was repeated with 30 and always produced exactly one winner.
 
 **Lessons.**
 
@@ -344,16 +400,6 @@ After the fix, the test was repeated with 30 and 100 clients and always produced
 
 **Lesson.** UDP has no connection: the server cannot tell that two registrations are the same receiver, so duplicates are silently accepted. Handling duplicates and ordering is the application's job when using UDP (Week 7).
 
-### 5.4 Smaller issues (environment)
-
-| Symptom | Cause | Solution |
-|---|---|---|
-| `mkdir` refused in `C:\Windows\system32` | PowerShell was opened in a protected system folder | Work in a normal folder, open PowerShell from the folder's address bar |
-| `cd` fails on a path containing spaces | PowerShell splits arguments at spaces | Put the path in quotes |
-| `OSError [WinError 10048]` when starting the server | An older server still held port 5000 | `netstat -ano \| findstr :5000`, then `taskkill /PID <pid> /F` |
-| `ConnectionRefusedError [WinError 10061]` | The server was not running | Start the server first |
-
----
 
 ## 6. Limits of the project
 

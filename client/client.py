@@ -31,11 +31,21 @@ def udp_listener(usock, f, tsock):
     while True:
         data, _ = usock.recvfrom(2048)
         m = json.loads(data)
+
+        if m.get("type") == "HB":
+            if m["seq"] > last_seq:
+                print(f"\n[!] Heartbeat annonce une mise a jour manquee -> SYNC via TCP")
+                resp = tcp_request(f, tsock, {"cmd": "SYNC"})
+                apply_snapshot(resp)
+                draw()
+            continue
+
         with lock:
             gap = m["seq"] > last_seq + 1
             if m["seq"] > last_seq:
                 last_seq = m["seq"]
-            seats[m["seat"]] = {"FREE": ".", "HELD": "H", "SOLD": "S"}[m["state"]]
+            if "seat" in m:
+                seats[m["seat"]] = {"FREE": ".", "HELD": "H", "SOLD": "S"}[m["state"]]
         if gap:
             print(f"\n[!] Paquet(s) UDP perdu(s) -> SYNC via TCP")
             apply_snapshot(tcp_request(f, tsock, {"cmd": "SYNC"}))  # note: partage la socket

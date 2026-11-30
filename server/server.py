@@ -12,7 +12,7 @@ class Hall:
         self.udp_targets = {}          # user -> (ip, udp_port)
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.loss = loss               # perte UDP simulee (0.0 - 1.0)
-        self.stats = {"tcp_cmds": 0, "udp_sent": 0, "udp_dropped": 0}
+        self.stats = {"tcp_cmds": 0, "udp_sent": 0, "udp_dropped": 0, "hb_sent": 0}
 
     def snapshot(self):
         return {"seq": self.seq,
@@ -75,6 +75,14 @@ class Hall:
                 if s["state"] == "HELD" and s["exp"] < now:
                     self.set(k, "FREE")
 
+    async def heartbeat_loop(self):
+        while True:
+            await asyncio.sleep(2)
+            msg = json.dumps({"type": "HB", "seq": self.seq}).encode()
+            for target in list(self.udp_targets.values()):
+                self.udp.sendto(msg, target)
+                self.stats["hb_sent"] += 1
+
 
 async def client_task(hall, reader, writer):
     user = None
@@ -102,9 +110,10 @@ async def client_task(hall, reader, writer):
         writer.close()
 
 
-async def main(host, port, loss):
+async def main(host, port, loss, seed=None):
     hall = Hall(loss)
     asyncio.create_task(hall.expiry_loop())
+    asyncio.create_task(hall.heartbeat_loop())
     srv = await asyncio.start_server(lambda r, w: client_task(hall, r, w), host, port)
     print(f"[LiveSeat] TCP {host}:{port} | perte UDP simulee = {loss:.0%}")
     async with srv:
@@ -116,5 +125,8 @@ if __name__ == "__main__":
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=5000)
     ap.add_argument("--loss", type=float, default=0.0, help="ex: 0.3 = 30%% de perte UDP")
+    ap.add_argument("--seed", type=int, default=None, help="graine pour rendre les pertes UDP reproductibles")
     a = ap.parse_args()
-    asyncio.run(main(a.host, a.port, a.loss))
+    if a.seed is not None:
+        random.seed(a.seed)
+    asyncio.run(main(a.host, a.port, a.loss, a.seed))
